@@ -347,6 +347,25 @@ test("dev --once failure blocks: exit 2 with the error tail", () => {
   assert.match(result.stderr, /index name invalid/);
 });
 
+test("dev --once allows when a running convex dev already owns the local backend", () => {
+  const { deps } = makeDeps({
+    files: baseFiles({
+      [p(".env.local")]: "CONVEX_DEPLOYMENT=anonymous:anonymous-tiny\n",
+    }),
+    execScript: {
+      ...DIRTY_GIT,
+      dev: {
+        status: 1,
+        stderr:
+          "✖ A local backend is still running on port 3210. Please stop it and run this command again.\n",
+      },
+    },
+  });
+  const result = main({ cwd: CWD }, deps);
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stderr, "");
+});
+
 test("missing binary (npx --no-install refusal) never blocks", () => {
   const files = baseFiles();
   delete files[p("node_modules", ".bin", "convex")];
@@ -425,4 +444,63 @@ test("stop_hook_active short-circuits before any exec (injected seam)", () => {
   const result = main({ cwd: CWD, stop_hook_active: true }, deps);
   assert.equal(result.exitCode, 0);
   assert.equal(calls.length, 0, "loop guard must run before any child process");
+});
+
+// --- Unprovisioned worktree: codegen borrows the main checkout's deployment ---
+
+const MAIN = resolve(sep, "main");
+const NO_DEPLOYMENT_ERR = {
+  status: 1,
+  stderr: "✖ No CONVEX_DEPLOYMENT set, run `npx convex dev` to configure a Convex project\n",
+};
+
+function worktreeDeps({ mainEnv, codegenWithEnv = { status: 0 } }) {
+  const files = baseFiles(mainEnv === undefined ? {} : { [resolve(MAIN, ".env.local")]: mainEnv });
+  const { deps, calls } = makeDeps({ files, execScript: DIRTY_GIT });
+  const inner = deps.exec;
+  deps.exec = (file, args, opts = {}) => {
+    if (file === "git" && args[0] === "rev-parse") {
+      calls.push({ tag: "rev-parse", file, args, opts });
+      return { status: 0, stdout: `${resolve(MAIN, ".git")}\n`, stderr: "", timedOut: false, notFound: false };
+    }
+    const result = inner(file, args, opts);
+    if (calls.at(-1).tag !== "codegen") return result;
+    const borrowed = opts.env?.CONVEX_DEPLOYMENT;
+    return { ...result, ...(borrowed ? codegenWithEnv : NO_DEPLOYMENT_ERR) };
+  };
+  return { deps, calls };
+}
+
+test("unprovisioned worktree reruns codegen with the main checkout's dev deployment", () => {
+  const { deps, calls } = worktreeDeps({ mainEnv: "CONVEX_DEPLOYMENT=dev:focused-hare-112\n" });
+  const result = main({ cwd: CWD }, deps);
+  assert.equal(result.exitCode, 0);
+  const codegens = calls.filter((c) => c.tag === "codegen");
+  assert.equal(codegens.length, 2);
+  assert.equal(codegens[1].opts.env.CONVEX_DEPLOYMENT, "dev:focused-hare-112");
+  assert.ok(calls.some((c) => c.tag === "tsc"), "tsc still runs after codegen");
+});
+
+test("unprovisioned with nothing to borrow skips codegen and still runs tsc", () => {
+  const { deps, calls } = worktreeDeps({ mainEnv: undefined });
+  const result = main({ cwd: CWD }, deps);
+  assert.equal(result.exitCode, 0);
+  assert.ok(calls.some((c) => c.tag === "tsc"));
+});
+
+test("never borrows a prod deployment from the main checkout", () => {
+  const { deps, calls } = worktreeDeps({ mainEnv: "CONVEX_DEPLOYMENT=prod:pleasant-goose-0\n" });
+  const result = main({ cwd: CWD }, deps);
+  assert.equal(result.exitCode, 0);
+  assert.equal(calls.filter((c) => c.tag === "codegen").length, 1, "no second codegen against prod");
+});
+
+test("a real codegen error on the borrowed deployment still blocks", () => {
+  const { deps } = worktreeDeps({
+    mainEnv: "CONVEX_DEPLOYMENT=dev:focused-hare-112\n",
+    codegenWithEnv: { status: 1, stderr: "✖ schema.ts is invalid\n" },
+  });
+  const result = main({ cwd: CWD }, deps);
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /schema\.ts is invalid/);
 });
