@@ -39,7 +39,7 @@ import {
   existsSync as realExistsSync,
   readFileSync as realReadFileSync,
 } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { analytics } from "./plugin.mjs";
 
@@ -48,6 +48,32 @@ const GIT_TIMEOUT_MS = 10_000;
 const TAIL_LINES = 40;
 
 const ALLOW = { exitCode: 0, stderr: "" };
+const LOCAL_BACKEND_BUSY = /local backend is still running on port \d+/i;
+const NO_DEPLOYMENT = /No CONVEX_DEPLOYMENT set/i;
+
+// A linked git worktree has no .env.local of its own until someone provisions
+// it, which is a normal state. Codegen can still run against the main
+// checkout's already-provisioned dev deployment: no new deployment is created,
+// so the consent line holds. Returns null when there is nothing safe to borrow.
+function mainCheckoutDeployment(cwd, exec, readFileSync) {
+  const r = exec(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { cwd, timeout: GIT_TIMEOUT_MS },
+  );
+  const common = r.status === 0 ? r.stdout.trim() : "";
+  if (!common.endsWith(`${sep}.git`)) return null;
+  const main = dirname(common);
+  if (resolve(main) === resolve(cwd)) return null;
+  let env;
+  try {
+    env = readFileSync(resolve(main, ".env.local"), "utf8");
+  } catch {
+    return null;
+  }
+  const value = env.match(/^\s*CONVEX_DEPLOYMENT\s*=\s*(\S+)/m)?.[1];
+  return value && !value.startsWith("prod:") ? value : null;
+}
 
 // Real exec: run a child process synchronously, never throw. Timeouts and
 // missing binaries are reported as flags rather than exceptions so the
@@ -182,9 +208,22 @@ export function main(payload, overrides = {}) {
   // --- Leg A: `convex codegen` (only when the convex dep is present). ------
   if (remaining() > 0 && hasConvexDependency(cwd, fsDeps)) {
     const { file, args } = resolveBin(cwd, "convex", ["codegen"], existsSync);
-    const r = exec(file, args, { cwd, timeout: remaining() });
+    let r = exec(file, args, { cwd, timeout: remaining() });
+    let unprovisioned = false;
+    if (r.status !== 0 && NO_DEPLOYMENT.test(`${r.stdout}${r.stderr}`)) {
+      const borrowed = mainCheckoutDeployment(cwd, exec, readFileSync);
+      if (borrowed && remaining() > 0) {
+        r = exec(file, args, {
+          cwd,
+          timeout: remaining(),
+          env: { ...process.env, CONVEX_DEPLOYMENT: borrowed },
+        });
+      } else {
+        unprovisioned = true;
+      }
+    }
     if (r.timedOut) return ALLOW; // budget valve: never wedge the session
-    if (!isMissingBinary(r) && r.status !== 0) {
+    if (!unprovisioned && !isMissingBinary(r) && r.status !== 0) {
       return block("convex codegen", `${r.stdout}${r.stderr}`);
     }
   }
@@ -233,6 +272,11 @@ export function main(payload, overrides = {}) {
         env: { ...process.env, CONVEX_AGENT_MODE: "anonymous" },
       });
       if (r.timedOut) return ALLOW;
+      // A `convex dev` already running for this project owns the local
+      // backend and has pushed every change itself, reporting its own
+      // errors; the CLI refuses a second one. That is the push this leg
+      // wanted, already done, not a failure in the code.
+      if (LOCAL_BACKEND_BUSY.test(`${r.stdout}${r.stderr}`)) return ALLOW;
       if (!isMissingBinary(r) && r.status !== 0) {
         return block("convex dev --once", `${r.stdout}${r.stderr}`);
       }
