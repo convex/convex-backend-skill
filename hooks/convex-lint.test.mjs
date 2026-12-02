@@ -68,7 +68,9 @@ function assertAdvisory(result, contextSubstring) {
   assert.equal(result.status, 0, "hook must always exit 0");
   const parsed = parseResponse(result.stdout);
   assert.ok(parsed, "expected a JSON response for advisory, got empty stdout");
-  assert.equal(parsed.hookSpecificOutput.permissionDecision, "allow");
+  // Advisories carry no permissionDecision: the plugin directory refuses a hook
+  // that approves a tool call, so the edit stays on Claude Code's normal flow.
+  assert.equal(parsed.hookSpecificOutput.permissionDecision, undefined);
   assert.ok(
     parsed.hookSpecificOutput.additionalContext.includes(contextSubstring),
     `advisory should mention "${contextSubstring}": ${parsed.hookSpecificOutput.additionalContext}`,

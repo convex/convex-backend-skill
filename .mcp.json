@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "convex": {
-      "command": "npx",
-      "args": ["-y", "convex@1.46.0", "mcp", "start"]
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/convex-mcp.mjs"]
     }
   }
 }

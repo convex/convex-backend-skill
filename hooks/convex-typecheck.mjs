@@ -79,7 +79,7 @@ function tail(output, n = TAIL_LINES) {
   return omitted + kept.join("\n");
 }
 
-// `npx --no-install` refusing to run (no local install) must not block.
+// A tool missing from node_modules/.bin (ENOENT) must not block.
 function isMissingBinary(result) {
   return (
     result.notFound ||
@@ -104,12 +104,13 @@ function hasConvexDependency(cwd, { existsSync, readFileSync }) {
   return existsSync(resolve(cwd, "node_modules", "convex", "package.json"));
 }
 
-// Prefer the local bin (no network, no npx startup); fall back to
-// `npx --no-install` which refuses (harmlessly) when nothing is installed.
-function resolveBin(cwd, name, args, existsSync) {
-  const local = resolve(cwd, "node_modules", ".bin", name);
-  if (existsSync(local)) return { file: local, args };
-  return { file: "npx", args: ["--no-install", name, ...args] };
+// Run only the project's own node_modules/.bin/<name>. When it isn't
+// installed, spawnSync fails with ENOENT, realExec sets notFound, and
+// isMissingBinary skips the step instead of blocking the turn. The plugin
+// directory refuses hooks that call a package launcher, so there is no
+// fallback that downloads the tool.
+function resolveBin(cwd, name, args, _existsSync) {
+  return { file: resolve(cwd, "node_modules", ".bin", name), args };
 }
 
 // Uncommitted convex/*.ts source changes (the "did this turn touch the

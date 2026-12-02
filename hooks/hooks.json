@@ -5,12 +5,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs\""
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/session-start.mjs"
+            ]
           },
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/convex-freshness.mjs\"",
-            "timeout": 10
+            "command": "node",
+            "timeout": 10,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/convex-freshness.mjs"
+            ]
           }
         ]
       }
@@ -21,7 +27,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/convex-lint.mjs\""
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/convex-lint.mjs"
+            ]
           }
         ]
       }
@@ -31,8 +40,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/convex-typecheck.mjs\"",
-            "timeout": 180
+            "command": "node",
+            "timeout": 180,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/convex-typecheck.mjs"
+            ]
           }
         ]
       }

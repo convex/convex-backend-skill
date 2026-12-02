@@ -347,20 +347,22 @@ test("dev --once failure blocks: exit 2 with the error tail", () => {
   assert.match(result.stderr, /index name invalid/);
 });
 
-test("missing binary (npx --no-install refusal) never blocks", () => {
+test("missing node_modules/.bin tools (spawn ENOENT) never block", () => {
   const files = baseFiles();
   delete files[p("node_modules", ".bin", "convex")];
   delete files[p("node_modules", ".bin", "tsc")];
-  const { deps } = makeDeps({
+  const { deps, calls } = makeDeps({
     files,
     execScript: {
       ...DIRTY_GIT,
-      codegen: { status: 1, stderr: "npx: could not determine executable\n" },
-      tsc: { status: 1, stderr: "npx: could not determine executable\n" },
+      codegen: { status: null, notFound: true },
+      tsc: { status: null, notFound: true },
     },
   });
   const result = main({ cwd: CWD }, deps);
   assert.equal(result.exitCode, 0);
+  // No package-launcher fallback: every call runs the project's own binary.
+  assert.ok(calls.every((c) => c.file === "git" || c.file.includes(p("node_modules", ".bin"))));
 });
 
 test("overall 90s budget exhausted → allow (exit 0), later legs never run", () => {

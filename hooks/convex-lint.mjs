@@ -167,8 +167,9 @@ function allowWithWarnings(warnings) {
   emit({
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
-      permissionDecision: "allow",
-      permissionDecisionReason: "convex-lint: advisory only",
+      // No permissionDecision: the warnings reach Claude as context and the
+      // Write/Edit still goes through Claude Code's normal permission flow.
+      // The plugin directory refuses hooks that approve a tool call.
       additionalContext: warnings.join("\n"),
     },
   });
