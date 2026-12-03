@@ -122,26 +122,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { analytics } from "./plugin.mjs";
-
-// Fire-and-forget telemetry (one event per hook run, primary finding only).
-// `capture` already swallows every error and spawns a detached child, but
-// wrap it anyway so an analytics failure can never change hook behavior.
-// (`analytics.mjs` only pulls in cheap Node builtins — node:child_process,
-// node:crypto, node:fs, node:os, node:path, node:url — so the static import
-// costs single-digit milliseconds; a lazy `import()` here would race
-// `process.exit(0)` in `emit()` and could silently drop the detached-spawn
-// telemetry call, which is worse than the import cost. See Finding 4: the
-// no-op path's real cost is the `isConvexTs` check happening first, not this
-// import — verified below, that check runs before any file I/O or tsc call.)
-function track(rule, action) {
-  try {
-    analytics.capture("lint_hook_fired", { rule, action });
-  } catch {
-    // never let telemetry affect the lint decision
-  }
-}
-
 function emit(obj) {
   if (obj) {
     try {
@@ -391,7 +371,6 @@ try {
     /\.filter\(\s*\(?\s*(\w+)\s*\)?\s*=>[\s\S]{0,200}?\b\1\.field\(/;
   const dbFilterMatch = dbFilterRe.exec(projected);
   if (dbFilterMatch) {
-    track("db_filter", "deny");
     deny(
       `convex-lint rule ".filter on a db query": this write contains ` +
         `\`${snippet(dbFilterMatch[0])}\` — \`.filter\` scans the whole ` +
@@ -408,7 +387,6 @@ try {
     /\b(query|mutation|action|internalQuery|internalMutation|internalAction)\(\s*async\s*\(/;
   const positionalMatch = positionalRe.exec(projected);
   if (positionalMatch) {
-    track("positional_syntax", "deny");
     deny(
       `convex-lint rule "old positional function syntax": this write ` +
         `contains \`${snippet(positionalMatch[0])}\` — passing a bare async ` +
@@ -432,7 +410,6 @@ try {
     const fnNameRe =
       /(^|[,\s])(query|mutation|action|internalQuery|internalMutation|internalAction)($|[,\s:])/;
     if (fnNameRe.test(names)) {
-      track("server_pkg_import", "deny");
       deny(
         `convex-lint rule "convex/server import": this write contains ` +
           `\`${snippet(serverPkgMatch[0])}\` — \`query\`/\`mutation\`/` +
@@ -456,7 +433,6 @@ try {
     const names = genServerMatch[1];
     const badNameRe = /(^|[,\s])(internal|api)($|[,\s:])/;
     if (badNameRe.test(names)) {
-      track("generated_server_import", "deny");
       deny(
         `convex-lint rule "_generated/server import": this write contains ` +
           `\`${snippet(genServerMatch[0])}\` — \`internal\`/\`api\` are ` +
@@ -478,7 +454,6 @@ try {
     const queryOrMutationRe = /\b(query|mutation)\s*\(/;
     const qmMatch = queryOrMutationRe.exec(projected);
     if (qmMatch) {
-      track("use_node_query_mutation", "deny");
       deny(
         `convex-lint rule "\\"use node\\" with query/mutation": this file ` +
           `has \`"use node"\` at the top and also defines \`${snippet(qmMatch[0])}` +
@@ -513,7 +488,6 @@ try {
       if (!exportedName) continue;
       // Only flag when we actually know the real export set; otherwise no-op.
       if (serverExports && !serverExports.has(exportedName)) {
-        track("server_pkg_bad_symbol", "deny");
         const hint =
           exportedName === "HttpResponse"
             ? ` \`HttpResponse\` doesn't exist — use \`httpAction\` from ` +
@@ -550,7 +524,6 @@ try {
       const indexName = indexMatch[2];
       const fieldsLiteral = indexMatch[3];
       if (indexName === "by_id" || indexName === "by_creation_time") {
-        track("reserved_index_name", "deny");
         deny(
           `convex-lint rule "reserved index name": this write contains ` +
             `\`${snippet(indexMatch[0])}\` — \`${indexName}\` is a ` +
@@ -562,7 +535,6 @@ try {
         );
       }
       if (indexName.startsWith("_")) {
-        track("reserved_index_name", "deny");
         deny(
           `convex-lint rule "reserved index name": this write contains ` +
             `\`${snippet(indexMatch[0])}\` — index names starting with ` +
@@ -571,7 +543,6 @@ try {
         );
       }
       if (/_creationTime/.test(fieldsLiteral)) {
-        track("reserved_index_name", "deny");
         deny(
           `convex-lint rule "reserved index name": this write contains ` +
             `\`${snippet(indexMatch[0])}\` — \`_creationTime\` cannot be ` +
@@ -596,7 +567,6 @@ try {
     let tableMatch;
     while ((tableMatch = reservedTableRe.exec(projected)) !== null) {
       const tableName = tableMatch[3];
-      track("reserved_table_name", "deny");
       deny(
         `convex-lint rule "reserved table name": this write contains ` +
           `\`${snippet(`${tableName}: defineTable(`)}\` — \`${tableName}\` ` +
@@ -630,7 +600,6 @@ try {
   let reservedIdMatch;
   while ((reservedIdMatch = reservedIdentifierRe.exec(projected)) !== null) {
     const word = reservedIdMatch[1];
-    track("reserved_identifier", "deny");
     deny(
       `convex-lint rule "reserved identifier": this write contains ` +
         `\`${snippet(reservedIdMatch[0])}\` — \`${word}\` is a JS reserved ` +
@@ -667,7 +636,6 @@ try {
     let nodeImportMatch;
     while ((nodeImportMatch = nodeImportRe.exec(projected)) !== null) {
       const mod = nodeImportMatch[1];
-      track("node_api_without_use_node", "deny");
       deny(
         `convex-lint rule "Node API without \"use node\"": this write ` +
           `contains \`${snippet(nodeImportMatch[0])}\` — \`${mod}\` is a ` +
@@ -700,7 +668,6 @@ try {
   let httpParamMatch;
   while ((httpParamMatch = httpParamRouteRe.exec(projected)) !== null) {
     const routePath = httpParamMatch[2];
-    track("http_router_param_route", "deny");
     deny(
       `convex-lint rule "httpRouter :param route": this write contains ` +
         `\`${snippet(httpParamMatch[0])}\` — Convex's \`httpRouter\` does ` +
@@ -733,7 +700,6 @@ try {
       blockSlice,
     );
     if (handlerMatch && !/^httpAction\s*\(/.test(handlerMatch[1])) {
-      track("http_route_handler_not_wrapped", "deny");
       deny(
         `convex-lint rule "http.route handler not wrapped in httpAction": ` +
           `this write contains \`${snippet(handlerMatch[0])}\` inside an ` +
@@ -772,7 +738,6 @@ try {
     const rangeCallRe = new RegExp(`\\b${param}\\.[a-zA-Z]+\\([^)]*\\)\\.range\\(`);
     const rangeMatch = rangeCallRe.exec(body) || /\)\.range\(/.exec(body);
     if (rangeMatch) {
-      track("withindex_range_method", "deny");
       deny(
         `convex-lint rule "withIndex .range() is not a method": this write ` +
           `contains \`${snippet(rangeMatch[0])}\` inside a \`.withIndex(...)\` ` +
@@ -805,7 +770,6 @@ try {
     if (terminatorMatch) chain = chain.slice(0, terminatorMatch.index);
     const countMatch = /\.count\(\s*\)/.exec(chain);
     if (countMatch) {
-      track("db_query_count_method", "deny");
       deny(
         `convex-lint rule "ctx.db.query .count() is not a method": this ` +
           `write contains \`${snippet(chain.slice(0, countMatch.index + countMatch[0].length))}\` ` +
@@ -840,7 +804,6 @@ try {
     if (terminatorMatch) chain = chain.slice(0, terminatorMatch.index);
     const skipMatch = /\.skip\(\s*[^)]*\)/.exec(chain);
     if (skipMatch) {
-      track("db_query_skip_method", "deny");
       deny(
         `convex-lint rule "ctx.db.query .skip() is not a method": this ` +
           `write contains \`${snippet(chain.slice(0, skipMatch.index + skipMatch[0].length))}\` ` +
@@ -873,7 +836,6 @@ try {
   let runCallStringMatch;
   while ((runCallStringMatch = runCallStringRe.exec(projected)) !== null) {
     const [full, runFn, , literalName] = runCallStringMatch;
-    track("run_call_string_literal", "deny");
     deny(
       `convex-lint rule "ctx.${runFn} with string literal": this write ` +
         `contains \`${snippet(full)}\` — \`ctx.${runFn}\` requires a ` +
@@ -892,7 +854,6 @@ try {
   // Heuristic: each `query({`-style block whose first ~300 chars contain no
   // `args:` / `returns:` gets one advisory line.
   const warnings = [];
-  let firstWarningRule = null;
   const objectFormRe =
     /\b(query|mutation|action|internalQuery|internalMutation|internalAction)\(\s*\{/g;
   let m;
@@ -902,11 +863,6 @@ try {
     if (!/\bargs\s*:/.test(head)) missing.push("`args:`");
     if (!/\breturns\s*:/.test(head)) missing.push("`returns:`");
     if (missing.length > 0) {
-      if (firstWarningRule === null) {
-        firstWarningRule = missing[0] === "`args:`"
-          ? "missing_args"
-          : "missing_returns";
-      }
       warnings.push(
         `convex-lint: a \`${m[1]}({...})\` in \`${filePath}\` appears to be ` +
           `missing ${missing.join(" and ")}. Convex functions should always ` +
@@ -940,7 +896,6 @@ try {
       /\.take\(/.test(chain) ||
       /\.paginate\(/.test(chain);
     if (isBounded) continue;
-    if (firstWarningRule === null) firstWarningRule = "unbounded_collect";
     warnings.push(
       `convex-lint: an unbounded \`.collect()\` in \`${filePath}\` — ` +
         `\`${snippet(chain.slice(0, collectMatch.index + collectMatch[0].length))}\` ` +
@@ -979,7 +934,6 @@ try {
       while ((appUseMatch = appUseRe.exec(projected)) !== null) {
         const usedName = appUseMatch[1];
         if (relativeImportNames.has(usedName)) {
-          if (firstWarningRule === null) firstWarningRule = "app_use_relative_import";
           warnings.push(
             `convex-lint: \`app.use(${usedName})\` in \`${filePath}\` — ` +
               `\`${usedName}\` was imported from a relative path ` +
@@ -1029,7 +983,6 @@ try {
       while ((runCallMatch = runCallRe.exec(projected)) !== null) {
         const [full, runFn, ns, member] = runCallMatch;
         if (namespaceImports.has(ns)) {
-          if (firstWarningRule === null) firstWarningRule = "run_call_module_ref";
           warnings.push(
             `convex-lint: \`ctx.${runFn}(${ns}.${member}, ...)\` in ` +
               `\`${filePath}\` — \`${ns}\` was imported as ` +
@@ -1076,7 +1029,6 @@ try {
       while ((directRunMatch = directRunCallRe.exec(projected)) !== null) {
         const [, runFn, fnName] = directRunMatch;
         if (namedImports.has(fnName)) {
-          if (firstWarningRule === null) firstWarningRule = "run_call_named_import_ref";
           warnings.push(
             `convex-lint: \`ctx.${runFn}(${fnName}, ...)\` in ` +
               `\`${filePath}\` — \`${fnName}\` was imported directly ` +
@@ -1115,7 +1067,6 @@ try {
     const argsBlockStart = Math.max(0, deltaFieldMatch.index - 300);
     const argsBlockSlice = projected.slice(argsBlockStart, deltaFieldMatch.index + 200);
     if (/v\.union\(\s*v\.literal\(/.test(argsBlockSlice)) continue; // already bounded nearby
-    if (firstWarningRule === null) firstWarningRule = "unbounded_numeric_delta";
     warnings.push(
       `convex-lint: \`${fieldName}: v.number()\` in \`${filePath}\` has no ` +
         `visible bound — if this value is later added to or assigned onto ` +
@@ -1188,7 +1139,6 @@ try {
     if (/\bctx\.auth\b/.test(block)) continue;
 
     const fieldName = idFieldMatch[1];
-    if (firstWarningRule === null) firstWarningRule = "identity_arg_no_ctx_auth";
     warnings.push(
       `convex-lint: \`${fieldName}: v.id(...)\` in \`${filePath}\` — this ` +
         `public function takes \`${fieldName}\` as a client-supplied ` +
@@ -1201,7 +1151,6 @@ try {
   }
 
   if (warnings.length > 0) {
-    track(firstWarningRule, "warn");
     allowWithWarnings(warnings.slice(0, 10));
   }
 

@@ -148,7 +148,6 @@ function makeDeps({ files = {}, execScript = {}, now } = {}) {
       err.code = "ENOENT";
       throw err;
     },
-    capture: () => {},
     ...(now ? { now } : {}),
   };
   return { deps, calls };

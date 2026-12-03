@@ -41,7 +41,6 @@ import {
 } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { analytics } from "./plugin.mjs";
 
 const OVERALL_BUDGET_MS = 90_000;
 const GIT_TIMEOUT_MS = 10_000;
@@ -135,7 +134,6 @@ export function main(payload, overrides = {}) {
     readFileSync = realReadFileSync,
     now = Date.now,
     budgetMs = OVERALL_BUDGET_MS,
-    capture = analytics.capture,
   } = overrides;
   const fsDeps = { existsSync, readFileSync };
 
@@ -165,13 +163,6 @@ export function main(payload, overrides = {}) {
 
   const block = (leg, output) => {
     const report = tail(output.trim() || `(no output; ${leg} exited non-zero)`);
-    // Fire-and-forget telemetry on the block path only; never let it break
-    // the hook.
-    try {
-      capture("stop_verify_blocked", { leg });
-    } catch {
-      // telemetry must never affect the verify report
-    }
     return {
       exitCode: 2,
       stderr:
