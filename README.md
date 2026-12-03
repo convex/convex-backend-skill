@@ -9,7 +9,7 @@ When you ask Claude to build, design, or debug a backend, Claude reaches for Con
 From inside Claude Code:
 
 ```
-/plugin install convex
+/plugin install convex --marketplace convex/convex-backend-skill
 ```
 
 Or install via the Anthropic plugin marketplace — search for **Convex**.
@@ -79,7 +79,7 @@ Claude will pick the right Convex primitive or component, scaffold the schema, w
 | --- | --- |
 | **`design` skill** | Backend architecture, design thinking, anti-patterns, runtime-error decoder, proactive recommendations. Loaded into context whenever a backend ask is detected. |
 | **`convex-expert` subagent** | Deep code-writing rules — object-form syntax, validator requirements, index naming, internal-vs-public, schema evolution, resource limits, component reflexes. Loaded only when delegated to, so the rules don't burn main-thread context. |
-| **Convex MCP server** | Live deployment introspection — `tables`, `function-spec`, `data`, `run-once-query`, `logs`, `env list/set/get`. Starts the project's own `node_modules/.bin/convex mcp start` when the plugin is enabled, so the project needs the `convex` package installed. |
+| **Convex MCP server** | Live deployment introspection — `tables`, `function-spec`, `data`, `run-once-query`, `logs`, `env list/set/get`. Runs `convex mcp start` from the project's own `convex` package when the plugin is enabled, so the project needs the `convex` package installed. |
 | **Lint-on-save hook** | PreToolUse gate that blocks Convex anti-patterns _before they reach disk_ (and before `convex dev` can push them): `.filter(q => q.field(...))` on db queries and old positional function syntax are denied with the correct pattern in the message; missing `args`/`returns` validators surface as advisories. |
 | **End-of-turn verify hook** | Stop hook that enforces the "self-verify before you stop" rule: when a turn leaves uncommitted `convex/*.ts` changes, it runs `convex codegen`, `tsc --noEmit`, and — only when `.env.local` already names a `CONVEX_DEPLOYMENT` (never provisions one) — `convex dev --once`. Real errors block the stop (exit 2) so the agent fixes them before finishing; loop-guarded via `stop_hook_active`, with a hard ~90s budget that allows rather than wedges on timeout. |
 | **Runtime-error monitor** | Streams the project's `convex logs` and surfaces matched errors (TS / schema validation / runtime exceptions / OCC conflicts) as Claude notifications, so you find out about server-side failures the moment they happen. Self-guards on unlinked projects. |

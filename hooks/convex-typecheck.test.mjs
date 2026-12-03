@@ -363,6 +363,9 @@ test("missing node_modules/.bin tools (spawn ENOENT) never block", () => {
   assert.equal(result.exitCode, 0);
   // No package-launcher fallback: every call runs the project's own binary.
   assert.ok(calls.every((c) => c.file === "git" || c.file.includes(p("node_modules", ".bin"))));
+  // Both legs were attempted, so the ENOENT paths really ran.
+  assert.ok(calls.some((c) => c.file.endsWith(p("node_modules", ".bin", "convex"))));
+  assert.ok(calls.some((c) => c.file.endsWith(p("node_modules", ".bin", "tsc"))));
 });
 
 test("overall 90s budget exhausted → allow (exit 0), later legs never run", () => {

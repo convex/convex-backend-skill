@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Monitor: every 10 minutes runs `node_modules/.bin/convex insights` in the
+// Monitor: every 10 minutes runs `convex insights` (lib/convex-cli.mjs) in the
 // project in the current directory and prints only insight lines (OCC
 // conflicts, read limits) that weren't in the previous run, so each
 // notification is something new. Replaces the old inline `sh -c` loop in
@@ -9,17 +9,16 @@
 // insights from the last 72 hours don't fire on startup. It skips the run
 // when .env.local has no CONVEX_DEPLOYMENT, when the deployment is anonymous
 // (`convex insights` needs a cloud deployment with user auth), when the
-// project has no convex binary, or when the command fails. The previous
+// project has no convex package, or when the command fails. The previous
 // run's lines are kept in memory, so nothing is written to disk.
 
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { convexCommand } from "../lib/convex-cli.mjs";
 
 const POLL_MS = 10 * 60 * 1000;
 const INSIGHT_RE = /occ|conflict|bytes read|documents read|limit|threshold/i;
 
-const convexBin = resolve("node_modules", ".bin", "convex");
 let previous = null; // Set of lines from the last successful run
 
 function deploymentLine() {
@@ -32,10 +31,11 @@ function deploymentLine() {
 
 function poll() {
   const deployment = deploymentLine();
-  if (!deployment || deployment.startsWith("anonymous") || !existsSync(convexBin)) {
+  const cmd = convexCommand(["insights"]);
+  if (!deployment || deployment.startsWith("anonymous") || !cmd) {
     return;
   }
-  execFile(convexBin, ["insights"], { timeout: 120_000 }, (err, stdout) => {
+  execFile(cmd.file, cmd.args, { timeout: 120_000 }, (err, stdout) => {
     if (err || !stdout.trim()) return;
     const lines = new Set(stdout.split("\n").filter((l) => INSIGHT_RE.test(l)));
     if (previous) {
