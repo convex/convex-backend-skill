@@ -125,7 +125,7 @@ Hitting a limit = redesign, not retry. Paginate (`paginationOptsValidator` + `.p
 
 - **`useQuery` is reactive.** Never wrap it in `useEffect` to refetch.
 - **Conditional fetches use `"skip"`**: `useQuery(api.foo.bar, shouldFetch ? args : "skip")`.
-- **Mutations are transactional.** Don't lock rows manually. OCC handles conflicts; if `OCC conflict` errors appear, reduce write contention (sharded counters via `@convex-dev/aggregate`).
+- **Mutations are transactional.** Don't lock rows manually. OCC handles conflicts; if `OCC conflict` errors appear, reduce write contention (`@convex-dev/sharded-counter` for busy counters).
 
 ### Auth
 
@@ -218,14 +218,17 @@ export default app;
 
 // convex/chat.ts
 import { Agent } from "@convex-dev/agent";
-import { anthropic } from "@ai-sdk/anthropic";
+import { convexGateway } from "@convex-dev/ai-sdk-provider";
 import { components } from "./_generated/api";
 
 export const myAgent = new Agent(components.agent, {
-  chat: anthropic("claude-opus-4-7"),
+  name: "Assistant",
+  languageModel: convexGateway("anthropic/claude-opus-5.5"),
   instructions: "…",
 });
 ```
+
+`convexGateway` comes from `@convex-dev/ai-sdk-provider` and calls models through the Convex AI Gateway, which needs `convex` 1.46 or later and no provider key. The gateway isn't available on the free plan, self-hosted backends or anonymous local deployments. There, pass an AI SDK provider as `languageModel`, such as `anthropic(...)` from `@ai-sdk/anthropic`, with its key stored as an environment variable.
 
 ### Long-running / multi-step → `@convex-dev/workflow`
 
@@ -336,4 +339,4 @@ the external call returned data). A clean push is not proof the integration work
 
 ## Further reading
 
-Full canonical rules: https://convex.link/convex_rules.txt. Component catalog: https://www.convex.dev/components. Auth docs: https://docs.convex.dev/auth/convex-auth.
+Docs for the installed version, if the package has them: `node_modules/convex/docs/what-to-use-when.md`, then `node_modules/convex/docs/index.md`. Follow them where they differ from this file. Component catalog: https://www.convex.dev/components. Auth docs: https://docs.convex.dev/auth/convex-auth.

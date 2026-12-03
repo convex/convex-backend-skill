@@ -93,7 +93,7 @@ The plugin steers Claude toward the right Convex primitive for each task:
 | --- | --- |
 | Database + schema | Schema-first design with `defineSchema` + `defineTable`, end-to-end TypeScript types, indexes for every read path |
 | Real-time / multiplayer | Reactive `useQuery` over WebSockets — no separate real-time service to wire |
-| Auth | Convex Auth (zero-touch with password) or WorkOS AuthKit, plus a thin `users` table — no custom sessions/accounts tables |
+| Auth | Convex Auth (passkeys, passwords or OAuth) or WorkOS AuthKit, plus a thin `users` table — no custom sessions/accounts tables |
 | File uploads | `ctx.storage` with signed upload URLs and `Id<"_storage">` references |
 | Background jobs | `ctx.scheduler` for one-offs, `crons.ts` for recurring, `@convex-dev/workflow` for durable multi-step flows |
 | Chat / LLM agents | `@convex-dev/agent` component — threads, history, tool calls, streaming, retries built in |

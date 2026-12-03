@@ -1,7 +1,7 @@
 ---
-name: domains
+name: "domains"
 description: "Wire a domain the user ALREADY OWNS (GoDaddy/Namecheap/Cloudflare/…) to their Convex app: exact DNS records, custom-domain attachment, auth-origin rebind. TRIGGER when the user owns a domain and wants it pointing at their app ('point my domain at this', 'use my own domain', 'set up example.com'). Never asks for registrar credentials."
-license: Apache-2.0
+license: "Apache-2.0"
 ---
 
 # Custom domain with your own provider (/domains)
@@ -21,8 +21,11 @@ registrar credentials — you give the user the exact records to create themselv
    Domains, or the CLI) and wait for verification. DNS propagation can take
    minutes to hours — tell the user, don't poll forever.
 4. **If the app uses auth** (passkeys/OAuth), rebind the auth origin
-   (`SITE_URL` / `RP_ID` / `ORIGIN` env vars) to the new domain and re-deploy —
+   (for Convex Auth passkeys, `PASSKEY_RP_ID` and `PASSKEY_ORIGIN` on production) to the new domain and re-deploy —
    otherwise sign-in breaks on the new domain.
+   Changing `PASSKEY_RP_ID` stops existing passkeys from working. If the app
+   already has passkey users, tell the user first and give those people another
+   way to sign in, so they can add a new passkey.
 5. **Verify:** the domain serves the app over HTTPS, including the apex → www
    redirect if configured.
 
