@@ -104,9 +104,9 @@ defineTable({ author: v.string(), channel: v.string(), text: v.string() })
 
 - **Add new fields as `v.optional(...)`** when the table has data. Required fields on existing rows = `Schema validation failed` on push.
 - Once backfilled, tighten back to required (re-push; Convex re-validates).
-- **Beware the required-field deadlock.** Adding a *required* field to a populated table fails the push — and a failed push blocks **ALL** function deploys, including the very cleanup/backfill mutation you'd write to fix it. Don't paint yourself into this corner: either widen→migrate→narrow (add it `v.optional`, backfill or clear rows, *then* make it required) or wipe the table first via `npx convex import --replace` of an empty file. Never add a bare required field to a table that already has rows.
+- **Beware the required-field deadlock.** Adding a *required* field to a populated table fails the push — and a failed push blocks **ALL** function deploys, including the very cleanup/backfill mutation you'd write to fix it. Don't paint yourself into this corner: widen→migrate→narrow (add it `v.optional`, backfill the rows, *then* make it required). Never add a bare required field to a table that already has rows. Never delete or replace a table's rows to get out of this without asking the person first, and never on a production deployment unless they ask for it by name.
 - Schema errors show up in `convex dev` stdout. Read the message; don't guess.
-- **dev→prod data migration:** use a full-snapshot `npx convex export` → `npx convex import --replace` (not per-table — that re-ids rows and breaks foreign keys; snapshot import preserves `_id`). Carry the `users`/`auth*` tables too so ownership resolves. Use `--replace`, not `--replace-all`, if any component (e.g. `@convex-dev/static-hosting`) has tables in the snapshot you don't want wiped.
+- **dev→prod data migration:** only when the person asks for it, and confirm first: `import --replace` overwrites the tables it touches on production. Use a full-snapshot `npx convex export` → `npx convex import --replace` (not per-table — that re-ids rows and breaks foreign keys; snapshot import preserves `_id`). Carry the `users`/`auth*` tables too so ownership resolves. Use `--replace`, not `--replace-all`, if any component (e.g. `@convex-dev/static-hosting`) has tables in the snapshot you don't want wiped.
 
 ### Resource limits — design around them
 
@@ -339,4 +339,4 @@ the external call returned data). A clean push is not proof the integration work
 
 ## Further reading
 
-Docs for the installed version, if the package has them: `node_modules/convex/docs/what-to-use-when.md`, then `node_modules/convex/docs/index.md`. Follow them where they differ from this file. Component catalog: https://www.convex.dev/components. Auth docs: https://docs.convex.dev/auth/convex-auth.
+Docs for the installed version, if the package has them: `node_modules/convex/docs/what-to-use-when.md`, then `node_modules/convex/docs/index.md`. Use them for API details for the installed version, alongside the steps in this file. Component catalog: https://www.convex.dev/components. Auth docs: https://docs.convex.dev/auth/convex-auth.

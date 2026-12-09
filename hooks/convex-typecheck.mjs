@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-// Stop hook: when the agent finishes its turn, VERIFY the Convex backend —
-// `convex codegen`, then `tsc --noEmit`, then (consent-gated) a real
-// `convex dev --once` push. Convex's push + Next HMR can both go green while
-// `tsc --noEmit` is red (a dropped export, a bad Id<...>, a render-only
-// crash), and tsc can be green while the deploy-time push is red (schema
-// validation, analyze errors). This hook is the enforcement mechanism behind
-// the skills' "self-verify before you stop" rule.
+// Stop hook: when the agent finishes its turn, run the project's own
+// `node_modules/.bin/tsc --noEmit` and block the stop on real TypeScript
+// errors. `next dev` and the browser can look fine while tsc is red (a dropped
+// export, a bad Id<...>), so this backs the skills' "self-verify before you
+// stop" rule.
+//
+// It runs nothing that talks to a server. `convex codegen` and
+// `convex dev --once` both send the code to the project's deployment, so the
+// hook leaves them to Claude, where they go through Claude Code's normal
+// permission prompt and the person decides.
 //
 // Why Stop (not PostToolUse, where this hook used to live): any mid-turn
 // trigger fires BETWEEN coupled multi-file edits — file A references a symbol
@@ -20,17 +23,10 @@
 //   exit 0: `stop_hook_active` (loop guard — if we already blocked this stop
 //   once, don't block again), no convex/ directory, no node_modules, and no
 //   uncommitted convex/*.ts changes (skips purely conversational turns).
-// - Hard consent line: the `convex dev --once` leg runs ONLY when .env.local
-//   already exists AND already contains CONVEX_DEPLOYMENT. This hook must
-//   NEVER create or start a new Convex deployment/project as a side effect —
-//   if the project isn't provisioned, the leg is skipped silently.
-// - Hard ~90s overall budget across all legs. If the budget is exhausted or
-//   any child process hits its timeout, ALLOW (exit 0) — a slow verify must
+// - Hard ~90s budget. If tsc hits it, ALLOW (exit 0) — a slow verify must
 //   never wedge the session.
-// - Blocks (exit 2) only on REAL failures: a non-zero `convex codegen`, tsc
-//   output containing `error TS\d+`, or a non-zero `convex dev --once`.
-//   Missing binaries (`npx --no-install` refusing to run), warnings, and
-//   timeouts never block. Never triggers a network fetch for tooling.
+// - Blocks (exit 2) only when tsc output contains `error TS\d+`. A missing
+//   tsc, warnings and timeouts never block.
 // - `main()` is exported with injectable exec/fs/clock so the test suite can
 //   fake the process boundary; the CLI entrypoint wires the real ones.
 
@@ -68,7 +64,7 @@ function realExec(file, args, { cwd, timeout, env } = {}) {
   };
 }
 
-// Last N lines of combined output — the tail is where codegen/dev errors
+// Last N lines of combined output — the tail is where tsc errors
 // land, and it caps the report so a cascade can't flood the context.
 function tail(output, n = TAIL_LINES) {
   const lines = output.split("\n").filter(Boolean);
@@ -86,21 +82,6 @@ function isMissingBinary(result) {
       `${result.stdout}${result.stderr}`,
     )
   );
-}
-
-// Does this project declare (or have installed) the `convex` package?
-function hasConvexDependency(cwd, { existsSync, readFileSync }) {
-  try {
-    const pkg = JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8"));
-    for (const key of ["dependencies", "devDependencies", "peerDependencies"]) {
-      if (pkg[key] && typeof pkg[key] === "object" && "convex" in pkg[key]) {
-        return true;
-      }
-    }
-  } catch {
-    // No/unparseable package.json — fall through to the installed check.
-  }
-  return existsSync(resolve(cwd, "node_modules", "convex", "package.json"));
 }
 
 // Run only the project's own node_modules/.bin/<name>. When it isn't
@@ -131,11 +112,9 @@ export function main(payload, overrides = {}) {
   const {
     exec = realExec,
     existsSync = realExistsSync,
-    readFileSync = realReadFileSync,
     now = Date.now,
     budgetMs = OVERALL_BUDGET_MS,
   } = overrides;
-  const fsDeps = { existsSync, readFileSync };
 
   // --- Self-guards: each an instant silent allow, before any real work. ---
 
@@ -167,21 +146,14 @@ export function main(payload, overrides = {}) {
       exitCode: 2,
       stderr:
         `convex plugin: end-of-turn verify failed at \`${leg}\` — fix these ` +
-        `errors before finishing the turn:\n${report}\n`,
+        `errors before finishing the turn:\n${report}\n` +
+        `If an error says a name is missing from \`api\` or \`internal\`, ` +
+        `convex/_generated is out of date: run \`npx convex codegen\`, which ` +
+        `sends your functions to the project's deployment.\n`,
     };
   };
 
-  // --- Leg A: `convex codegen` (only when the convex dep is present). ------
-  if (remaining() > 0 && hasConvexDependency(cwd, fsDeps)) {
-    const { file, args } = resolveBin(cwd, "convex", ["codegen"], existsSync);
-    const r = exec(file, args, { cwd, timeout: remaining() });
-    if (r.timedOut) return ALLOW; // budget valve: never wedge the session
-    if (!isMissingBinary(r) && r.status !== 0) {
-      return block("convex codegen", `${r.stdout}${r.stderr}`);
-    }
-  }
-
-  // --- Leg B: `tsc --noEmit`. ----------------------------------------------
+  // --- `tsc --noEmit` ---------------------------------------------------------
   if (remaining() > 0) {
     const convexTsconfig = existsSync(resolve(cwd, "convex", "tsconfig.json"));
     const rootTsconfig = existsSync(resolve(cwd, "tsconfig.json"));
@@ -197,36 +169,6 @@ export function main(payload, overrides = {}) {
       // other non-error output must not block the agent.
       if (r.status !== 0 && /error TS\d+/.test(out)) {
         return block("tsc --noEmit", out);
-      }
-    }
-  }
-
-  // --- Leg C: `convex dev --once` (consent-gated). --------------------------
-  // HARD CONSENT LINE: only against an ALREADY-provisioned deployment.
-  // .env.local must already exist and already name a CONVEX_DEPLOYMENT;
-  // otherwise skip silently — never create/start a deployment from a hook.
-  if (remaining() > 0) {
-    let envLocal = null;
-    try {
-      envLocal = readFileSync(resolve(cwd, ".env.local"), "utf8");
-    } catch {
-      // No .env.local — leg skipped.
-    }
-    if (envLocal !== null && /(^|\n)\s*CONVEX_DEPLOYMENT\s*=/.test(envLocal)) {
-      const { file, args } = resolveBin(
-        cwd,
-        "convex",
-        ["dev", "--once"],
-        existsSync,
-      );
-      const r = exec(file, args, {
-        cwd,
-        timeout: remaining(),
-        env: { ...process.env, CONVEX_AGENT_MODE: "anonymous" },
-      });
-      if (r.timedOut) return ALLOW;
-      if (!isMissingBinary(r) && r.status !== 0) {
-        return block("convex dev --once", `${r.stdout}${r.stderr}`);
       }
     }
   }

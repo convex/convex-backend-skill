@@ -169,7 +169,7 @@ function baseFiles(extra = {}) {
 
 const DIRTY_GIT = { git: { status: 0, stdout: " M convex/foo.ts\n" } };
 
-test("runs codegen then tsc (in order) when convex/*.ts changed", () => {
+test("runs only tsc when convex/*.ts changed", () => {
   const { deps, calls } = makeDeps({
     files: baseFiles(),
     execScript: DIRTY_GIT,
@@ -178,27 +178,27 @@ test("runs codegen then tsc (in order) when convex/*.ts changed", () => {
   assert.equal(result.exitCode, 0);
   assert.deepEqual(
     calls.map((c) => c.tag),
-    ["git", "codegen", "tsc"],
-    "expected git status, then codegen, then tsc (and no dev-once)",
+    ["git", "tsc"],
   );
-  assert.ok(calls[1].file.endsWith("convex"), "codegen uses local convex bin");
-  assert.deepEqual(calls[1].args, ["codegen"]);
-  assert.ok(calls[2].args.includes("--noEmit"));
+  assert.ok(calls[1].args.includes("--noEmit"));
 });
 
-test("skips codegen when no convex dependency, still runs tsc", () => {
-  const files = baseFiles();
-  files[p("package.json")] = JSON.stringify({ dependencies: {} });
-  delete files[p("node_modules", ".bin", "convex")];
-  const { deps, calls } = makeDeps({ files, execScript: DIRTY_GIT });
+test("never runs convex codegen or convex dev --once, even with a deployment configured", () => {
+  // Both commands send the code to the deployment; the hook makes no network requests.
+  const { deps, calls } = makeDeps({
+    files: baseFiles({
+      [p(".env.local")]: "CONVEX_DEPLOYMENT=dev:happy-otter-123\n",
+    }),
+    execScript: DIRTY_GIT,
+  });
   const result = main({ cwd: CWD }, deps);
   assert.equal(result.exitCode, 0);
   assert.deepEqual(
     calls.map((c) => c.tag),
     ["git", "tsc"],
   );
+  assert.ok(!calls.some((c) => c.file.endsWith(p("node_modules", ".bin", "convex"))));
 });
-
 test("does not verify when the turn only touched non-convex files", () => {
   const { deps, calls } = makeDeps({
     files: baseFiles(),
@@ -231,73 +231,6 @@ test("ignores _generated/ and .d.ts churn under convex/", () => {
   );
 });
 
-test("dev --once runs (as CONVEX_AGENT_MODE=anonymous) when .env.local has CONVEX_DEPLOYMENT", () => {
-  const { deps, calls } = makeDeps({
-    files: baseFiles({
-      [p(".env.local")]: "CONVEX_DEPLOYMENT=dev:happy-otter-123\n",
-    }),
-    execScript: DIRTY_GIT,
-  });
-  const result = main({ cwd: CWD }, deps);
-  assert.equal(result.exitCode, 0);
-  assert.deepEqual(
-    calls.map((c) => c.tag),
-    ["git", "codegen", "tsc", "dev"],
-  );
-  const dev = calls[3];
-  assert.deepEqual(dev.args, ["dev", "--once"]);
-  assert.equal(
-    dev.opts.env?.CONVEX_AGENT_MODE,
-    "anonymous",
-    "dev --once must run in anonymous agent mode",
-  );
-});
-
-test("dev --once is SKIPPED when .env.local is missing (consent gate)", () => {
-  const { deps, calls } = makeDeps({
-    files: baseFiles(),
-    execScript: DIRTY_GIT,
-  });
-  const result = main({ cwd: CWD }, deps);
-  assert.equal(result.exitCode, 0);
-  assert.ok(
-    !calls.some((c) => c.tag === "dev"),
-    "no .env.local → dev --once must never run",
-  );
-});
-
-test("dev --once is SKIPPED when .env.local lacks CONVEX_DEPLOYMENT (consent gate)", () => {
-  const { deps, calls } = makeDeps({
-    files: baseFiles({
-      [p(".env.local")]: "NEXT_PUBLIC_CONVEX_URL=https://x.convex.cloud\n",
-    }),
-    execScript: DIRTY_GIT,
-  });
-  const result = main({ cwd: CWD }, deps);
-  assert.equal(result.exitCode, 0);
-  assert.ok(
-    !calls.some((c) => c.tag === "dev"),
-    "no CONVEX_DEPLOYMENT in .env.local → dev --once must never run",
-  );
-});
-
-test("codegen failure blocks: exit 2 with the error tail", () => {
-  const { deps } = makeDeps({
-    files: baseFiles(),
-    execScript: {
-      ...DIRTY_GIT,
-      codegen: {
-        status: 1,
-        stderr: "✖ Error: Unable to generate code:\nschema.ts is invalid\n",
-      },
-    },
-  });
-  const result = main({ cwd: CWD }, deps);
-  assert.equal(result.exitCode, 2);
-  assert.match(result.stderr, /convex codegen/);
-  assert.match(result.stderr, /schema\.ts is invalid/);
-});
-
 test("real tsc diagnostics block: exit 2 with the error tail", () => {
   const { deps } = makeDeps({
     files: baseFiles(),
@@ -327,25 +260,6 @@ test("tsc non-zero WITHOUT real diagnostics does not block (warnings discipline)
   assert.equal(result.exitCode, 0);
 });
 
-test("dev --once failure blocks: exit 2 with the error tail", () => {
-  const { deps } = makeDeps({
-    files: baseFiles({
-      [p(".env.local")]: "CONVEX_DEPLOYMENT=dev:happy-otter-123\n",
-    }),
-    execScript: {
-      ...DIRTY_GIT,
-      dev: {
-        status: 1,
-        stderr: "✖ Error: Hit an error while pushing:\nindex name invalid\n",
-      },
-    },
-  });
-  const result = main({ cwd: CWD }, deps);
-  assert.equal(result.exitCode, 2);
-  assert.match(result.stderr, /convex dev --once/);
-  assert.match(result.stderr, /index name invalid/);
-});
-
 test("missing node_modules/.bin tools (spawn ENOENT) never block", () => {
   const files = baseFiles();
   delete files[p("node_modules", ".bin", "convex")];
@@ -354,7 +268,6 @@ test("missing node_modules/.bin tools (spawn ENOENT) never block", () => {
     files,
     execScript: {
       ...DIRTY_GIT,
-      codegen: { status: null, notFound: true },
       tsc: { status: null, notFound: true },
     },
   });
@@ -362,8 +275,7 @@ test("missing node_modules/.bin tools (spawn ENOENT) never block", () => {
   assert.equal(result.exitCode, 0);
   // No package-launcher fallback: every call runs the project's own binary.
   assert.ok(calls.every((c) => c.file === "git" || c.file.includes(p("node_modules", ".bin"))));
-  // Both legs were attempted, so the ENOENT paths really ran.
-  assert.ok(calls.some((c) => c.file.endsWith(p("node_modules", ".bin", "convex"))));
+  // tsc was attempted, so the ENOENT path really ran.
   assert.ok(calls.some((c) => c.file.endsWith(p("node_modules", ".bin", "tsc"))));
 });
 

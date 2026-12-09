@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "convex",
   "displayName": "Convex",
-  "version": "1.22.2",
+  "version": "1.23.0",
   "description": "Bundled design skill, code-writing and code-review subagents, lint guard + end-of-turn verify hooks, runtime-error and OCC-insights monitors, and MCP server for live deployment introspection. The convex-reviewer subagent audits Convex functions for auth, validators, and performance. Build reactive, type-safe backends on one platform \u2014 schema, real-time, file storage, scheduled jobs, and AI agents.",
   "author": {
     "name": "Convex",
