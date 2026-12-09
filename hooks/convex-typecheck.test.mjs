@@ -21,7 +21,7 @@ import { execSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { main } from "./convex-typecheck.mjs";
+import { editedAfterDeploy, main } from "./convex-typecheck.mjs";
 
 const HOOK = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -341,4 +341,131 @@ test("stop_hook_active short-circuits before any exec (injected seam)", () => {
   const result = main({ cwd: CWD, stop_hook_active: true }, deps);
   assert.equal(result.exitCode, 0);
   assert.equal(calls.length, 0, "loop guard must run before any child process");
+});
+
+// --- Deploy reminder: reads the transcript, never runs the CLI ---------------
+
+const prompt = (text) => ({ type: "user", message: { content: text } });
+const toolUse = (id, name, input) => ({
+  type: "assistant",
+  message: { content: [{ type: "tool_use", id, name, input }] },
+});
+const toolResult = (id, isError = false) => ({
+  type: "user",
+  message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError }] },
+});
+const jsonl = (...entries) => entries.map((e) => JSON.stringify(e)).join("\n");
+const editSchema = (id) => toolUse(id, "Edit", { file_path: "/proj/convex/schema.ts" });
+const bash = (id, command, extra = {}) => toolUse(id, "Bash", { command, ...extra });
+
+test("editedAfterDeploy: an edit with no deploy needs a reminder", () => {
+  assert.equal(editedAfterDeploy(jsonl(prompt("add a field"), editSchema("a"), toolResult("a"))), true);
+});
+
+test("editedAfterDeploy: a successful deploy after the edit is enough", () => {
+  const t = jsonl(prompt("x"), editSchema("a"), toolResult("a"), bash("b", "npx convex dev --once"), toolResult("b"));
+  assert.equal(editedAfterDeploy(t), false);
+});
+
+test("editedAfterDeploy: a failed deploy doesn't count", () => {
+  const t = jsonl(prompt("x"), editSchema("a"), toolResult("a"), bash("b", "npx convex dev --once"), toolResult("b", true));
+  assert.equal(editedAfterDeploy(t), true);
+});
+
+test("editedAfterDeploy: an edit after the deploy needs a reminder", () => {
+  const t = jsonl(prompt("x"), bash("b", "npx convex dev --once"), toolResult("b"), editSchema("a"), toolResult("a"));
+  assert.equal(editedAfterDeploy(t), true);
+});
+
+test("editedAfterDeploy: only this turn's edits count", () => {
+  const t = jsonl(prompt("x"), editSchema("a"), toolResult("a"), prompt("thanks, what does it do?"));
+  assert.equal(editedAfterDeploy(t), false);
+});
+
+test("editedAfterDeploy: convex dev watching in the background pushes by itself", () => {
+  const t = jsonl(
+    prompt("start it"),
+    bash("w", "npx convex dev", { run_in_background: true }),
+    toolResult("w"),
+    prompt("add a field"),
+    editSchema("a"),
+    toolResult("a"),
+  );
+  assert.equal(editedAfterDeploy(t), false);
+});
+
+test("editedAfterDeploy: --help and _generated edits are ignored", () => {
+  const t = jsonl(
+    prompt("x"),
+    toolUse("g", "Write", { file_path: "/proj/convex/_generated/api.d.ts" }),
+    bash("h", "npx convex dev --help"),
+  );
+  assert.equal(editedAfterDeploy(t), false);
+});
+
+function deployReminderDeps(transcript, envLocal = "CONVEX_DEPLOYMENT=dev:happy-otter-123\n") {
+  const { deps, calls } = makeDeps({
+    files: baseFiles({ [p(".env.local")]: envLocal, "/t.jsonl": transcript }),
+    execScript: DIRTY_GIT,
+  });
+  deps.statSize = () => transcript.length;
+  return { deps, calls };
+}
+
+test("stop is blocked once with a reminder when convex/ changed but wasn't deployed", () => {
+  const { deps, calls } = deployReminderDeps(jsonl(prompt("x"), editSchema("a"), toolResult("a")));
+  const result = main({ cwd: CWD, transcript_path: "/t.jsonl" }, deps);
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /didn't deploy it to dev:happy-otter-123/);
+  assert.match(result.stderr, /offer to do it/);
+  // The reminder never runs the Convex CLI itself.
+  assert.deepEqual(calls.map((c) => c.tag), ["git", "tsc"]);
+});
+
+test("no reminder without a CONVEX_DEPLOYMENT in .env.local", () => {
+  const { deps } = deployReminderDeps(jsonl(prompt("x"), editSchema("a")), "VITE_CONVEX_URL=x\n");
+  assert.equal(main({ cwd: CWD, transcript_path: "/t.jsonl" }, deps).exitCode, 0);
+});
+
+test("no reminder when the transcript is missing", () => {
+  const { deps } = deployReminderDeps(jsonl(prompt("x"), editSchema("a")));
+  assert.equal(main({ cwd: CWD, transcript_path: "/missing.jsonl" }, deps).exitCode, 0);
+});
+
+test("no reminder on the second stop (stop_hook_active)", () => {
+  const { deps } = deployReminderDeps(jsonl(prompt("x"), editSchema("a")));
+  assert.equal(main({ cwd: CWD, transcript_path: "/t.jsonl", stop_hook_active: true }, deps).exitCode, 0);
+});
+
+test("tsc errors are reported before the reminder", () => {
+  const { deps } = deployReminderDeps(jsonl(prompt("x"), editSchema("a")));
+  const inner = deps.exec;
+  deps.exec = (file, args, opts) =>
+    file.endsWith("tsc") ? { status: 1, stdout: "a.ts(1,1): error TS2304: x", stderr: "", timedOut: false, notFound: false } : inner(file, args, opts);
+  const result = main({ cwd: CWD, transcript_path: "/t.jsonl" }, deps);
+  assert.equal(result.exitCode, 2);
+  assert.match(result.stderr, /tsc --noEmit/);
+});
+
+test("editedAfterDeploy: the hook's own feedback doesn't start a new turn", () => {
+  const t = jsonl(
+    prompt("x"),
+    editSchema("a"),
+    toolResult("a"),
+    { type: "user", message: { content: [{ type: "text", text: "Stop hook feedback:\nconvex plugin: ..." }] } },
+  );
+  assert.equal(editedAfterDeploy(t), true);
+});
+
+test("editedAfterDeploy: a shell-backgrounded convex dev counts as watching", () => {
+  for (const cmd of [
+    "npx convex dev &",
+    "nohup npx convex dev > /tmp/dev.log 2>&1 & disown; sleep 3",
+  ]) {
+    const t = jsonl(prompt("x"), bash("w", cmd), toolResult("w"), editSchema("a"));
+    assert.equal(editedAfterDeploy(t), false, cmd);
+  }
+  // `2>&1` alone doesn't background anything.
+  const t = jsonl(prompt("x"), bash("w", "npx convex dev 2>&1 | tail"), toolResult("w", true), editSchema("a"));
+  assert.equal(editedAfterDeploy(t), true);
 });

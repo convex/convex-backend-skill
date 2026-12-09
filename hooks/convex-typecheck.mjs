@@ -10,6 +10,13 @@
 // hook leaves them to Claude, where they go through Claude Code's normal
 // permission prompt and the person decides.
 //
+// When tsc passes, the hook reads the session transcript (the local JSONL file
+// at `transcript_path` in the Stop payload). If Claude edited a file in convex/
+// after its last successful `convex dev` or `convex deploy` this turn, and
+// .env.local names a CONVEX_DEPLOYMENT, the hook stops the turn once and asks
+// Claude to deploy (if the user asked for that) or to tell the user the change
+// isn't deployed yet. Schema validation and index errors only show up then.
+//
 // Why Stop (not PostToolUse, where this hook used to live): any mid-turn
 // trigger fires BETWEEN coupled multi-file edits — file A references a symbol
 // that only exists once file B lands two edits later — so the check fails
@@ -34,6 +41,7 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync as realExistsSync,
   readFileSync as realReadFileSync,
+  statSync,
 } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -108,10 +116,109 @@ function touchedConvexTs(porcelain) {
   });
 }
 
+// Largest transcript the deploy check will read. Past this, it skips the check
+// rather than slow down every stop.
+const MAX_TRANSCRIPT_BYTES = 50 * 1024 * 1024;
+
+// A Write, Edit or MultiEdit of a backend source file under convex/.
+function isConvexEdit(name, input) {
+  if (!/^(Write|Edit|MultiEdit)$/.test(name)) return false;
+  const path = String(input?.file_path ?? "");
+  return (
+    /(^|\/)convex\//.test(path) &&
+    /\.(ts|tsx|js|mjs)$/.test(path) &&
+    !path.includes("/_generated/") &&
+    !path.endsWith(".d.ts")
+  );
+}
+
+// A Bash call that pushes functions: `convex dev` (once or watching) or
+// `convex deploy`. `--help` only prints usage.
+function isDeployCommand(name, input) {
+  if (name !== "Bash") return false;
+  const cmd = String(input?.command ?? "");
+  return /\bconvex\s+(dev|deploy)\b/.test(cmd) && !/--help\b/.test(cmd);
+}
+
+// Reads the transcript since the user's last prompt and reports whether a
+// convex/ edit came after the last successful deploy. Lines that aren't JSON
+// are skipped; main() allows the stop when the file can't be read at all.
+export function editedAfterDeploy(transcriptText) {
+  const entries = [];
+  for (const line of transcriptText.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      entries.push(JSON.parse(line));
+    } catch {
+      // A partly written last line; skip it.
+    }
+  }
+  // The turn starts at the last user message that is a prompt rather than
+  // tool results.
+  let start = 0;
+  entries.forEach((e, i) => {
+    if (e.type !== "user" || e.isMeta) return;
+    const content = e.message?.content;
+    const text =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content.map((c) => (c?.type === "text" ? c.text : "")).join("")
+          : "";
+    // Claude Code feeds a blocking Stop hook's message back as a user message
+    // that starts "Stop hook feedback:"; it continues the same turn.
+    const isPrompt =
+      (typeof content === "string" ||
+        (Array.isArray(content) &&
+          content.length > 0 &&
+          content.every((c) => c?.type !== "tool_result"))) &&
+      !text.startsWith("Stop hook feedback:");
+    if (isPrompt) start = i;
+  });
+  // `npx convex dev` left running in the background (in any turn) pushes every
+  // saved change by itself, so there is nothing to remind about.
+  const watching = entries.some(
+    (e) =>
+      e.type === "assistant" &&
+      Array.isArray(e.message?.content) &&
+      e.message.content.some(
+        (c) =>
+          c?.type === "tool_use" &&
+          isDeployCommand(c.name, c.input) &&
+          /\bconvex\s+dev\b/.test(c.input.command) &&
+          !/--once\b/.test(c.input.command) &&
+          (c.input.run_in_background === true ||
+              // `npx convex dev &` or `nohup npx convex dev > log 2>&1 & disown`
+              /\bconvex\s+dev\b[^;|]*?(?<![&>0-9])&(?!&)/.test(c.input.command)),
+      ),
+  );
+  if (watching) return false;
+  const failed = new Set();
+  for (const e of entries.slice(start)) {
+    if (e.type !== "user" || !Array.isArray(e.message?.content)) continue;
+    for (const c of e.message.content) {
+      if (c?.type === "tool_result" && c.is_error) failed.add(c.tool_use_id);
+    }
+  }
+  let lastEdit = -1;
+  let lastDeploy = -1;
+  entries.slice(start).forEach((e, i) => {
+    if (e.type !== "assistant" || !Array.isArray(e.message?.content)) return;
+    for (const c of e.message.content) {
+      if (c?.type !== "tool_use") continue;
+      if (isConvexEdit(c.name, c.input)) lastEdit = i;
+      if (isDeployCommand(c.name, c.input) && !failed.has(c.id)) lastDeploy = i;
+    }
+  });
+  return lastEdit > lastDeploy;
+}
+
 export function main(payload, overrides = {}) {
   const {
     exec = realExec,
     existsSync = realExistsSync,
+    readFileSync = realReadFileSync,
+    statSize = (path) => statSync(path).size,
     now = Date.now,
     budgetMs = OVERALL_BUDGET_MS,
   } = overrides;
@@ -147,9 +254,10 @@ export function main(payload, overrides = {}) {
       stderr:
         `convex plugin: end-of-turn verify failed at \`${leg}\` — fix these ` +
         `errors before finishing the turn:\n${report}\n` +
-        `If an error says a name is missing from \`api\` or \`internal\`, ` +
-        `convex/_generated is out of date: run \`npx convex codegen\`, which ` +
-        `sends your functions to the project's deployment.\n`,
+        `If errors point at convex/_generated (a missing module, or a name ` +
+        `missing from \`api\` or \`internal\`), the generated code is out of ` +
+        `date: run \`npx convex codegen\`, which sends your functions to the ` +
+        `project's deployment.\n`,
     };
   };
 
@@ -171,6 +279,37 @@ export function main(payload, overrides = {}) {
         return block("tsc --noEmit", out);
       }
     }
+  }
+
+  // --- Deploy reminder: read-only, never runs the CLI. -----------------------
+  let envLocal = "";
+  try {
+    envLocal = readFileSync(resolve(cwd, ".env.local"), "utf8");
+  } catch {
+    return ALLOW; // No .env.local: no deployment to deploy to.
+  }
+  const deployment = /(?:^|\n)\s*CONVEX_DEPLOYMENT\s*=\s*([^\s#]+)/.exec(
+    envLocal,
+  )?.[1];
+  if (!deployment || !payload.transcript_path) return ALLOW;
+  let transcript;
+  try {
+    if (statSize(payload.transcript_path) > MAX_TRANSCRIPT_BYTES) return ALLOW;
+    transcript = readFileSync(payload.transcript_path, "utf8");
+  } catch {
+    return ALLOW;
+  }
+  if (editedAfterDeploy(transcript)) {
+    return {
+      exitCode: 2,
+      stderr:
+        `convex plugin: you changed convex/ this turn but didn't deploy it ` +
+        `to ${deployment}, so errors that only show up when deploying ` +
+        `(schema validation, index names) haven't been checked. If the user ` +
+        `asked you to run or deploy the app, run \`npx convex dev --once\`. ` +
+        `Otherwise, tell them the change hasn't been deployed yet and offer ` +
+        `to do it.\n`,
+    };
   }
 
   return ALLOW;
