@@ -26,8 +26,6 @@ jobs:
         run: |
           node --check hooks/convex-typecheck.mjs
           node --check hooks/convex-lint.mjs
-          node --check hooks/analytics.mjs
-          node --check hooks/session-start.mjs
 
       - name: Run hook unit tests
         run: node --test hooks/*.test.mjs

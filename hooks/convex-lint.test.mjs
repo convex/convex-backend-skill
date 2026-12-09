@@ -241,6 +241,100 @@ test("does not advise when .withIndex(...) is in the chain before .collect()", (
   }
 });
 
+test("advises on a plain Error in a public function", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { mutation } from "./_generated/server";\n` +
+        `` +
+        `export const f = mutation({ args: {}, returns: null, handler: async () => {\n` +
+        `  throw new Error("Too short");\n` +
+        `} });\n`,
+    ),
+  );
+  assertAdvisory(result, "throws a plain `Error`");
+});
+
+test("does not advise on a ConvexError", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { mutation } from "./_generated/server";\n` +
+        `import { ConvexError } from "convex/values";\n` +
+        `export const f = mutation({ args: {}, returns: null, handler: async () => {\n` +
+        `  throw new ConvexError("Too short");\n` +
+        `} });\n`,
+    ),
+  );
+  assertAllowedSilent(result);
+});
+
+test("does not advise on a plain Error in an internal function", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { internalMutation } from "./_generated/server";\n` +
+        `` +
+        `export const f = internalMutation({ args: {}, returns: null, handler: async () => {\n` +
+        `  throw new Error("Too short");\n` +
+        `} });\n`,
+    ),
+  );
+  assertAllowedSilent(result);
+});
+
+test("advises on counting collected rows", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { mutation } from "./_generated/server";\n` +
+        `export const f = mutation({ args: {}, returns: null, handler: async (ctx) => {\n` +
+        `  const rows = await ctx.db.query("c").withIndex("by_s", (q) => q.eq("s", 1)).collect(); return rows.length;\n` +
+        `} });\n`,
+    ),
+  );
+  assertAdvisory(result, "reads every row to count them");
+});
+
+test("advises on an inline collected count", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { mutation } from "./_generated/server";\n` +
+        `export const f = mutation({ args: {}, returns: null, handler: async (ctx) => {\n` +
+        `  return (await ctx.db.query("c").withIndex("by_s", (q) => q.eq("s", 1)).collect()).length;\n` +
+        `} });\n`,
+    ),
+  );
+  assertAdvisory(result, "reads every row to count them");
+});
+
+test("advises on deleting collected rows in a loop", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { mutation } from "./_generated/server";\n` +
+        `export const f = mutation({ args: {}, returns: null, handler: async (ctx) => {\n` +
+        `  const rows = await ctx.db.query("c").withIndex("by_s", (q) => q.eq("s", 1)).collect(); for (const r of rows) { await ctx.db.delete(r._id); }\n` +
+        `} });\n`,
+    ),
+  );
+  assertAdvisory(result, "deletes them in one mutation");
+});
+
+test("does not advise on deleting a bounded batch", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { mutation } from "./_generated/server";\n` +
+        `export const f = mutation({ args: {}, returns: null, handler: async (ctx) => {\n` +
+        `  const rows = await ctx.db.query("c").withIndex("by_s", (q) => q.eq("s", 1)).take(100); for (const r of rows) { await ctx.db.delete(r._id); }\n` +
+        `} });\n`,
+    ),
+  );
+  assertAllowedSilent(result);
+});
+
 test("does not advise when .take(n) replaces .collect()", () => {
   const result = runHook(
     writePayload(
@@ -1303,4 +1397,18 @@ test("no-op path (non-convex file) completes in well under 200ms", () => {
     elapsedMs < 200,
     `no-op path should be fast (<200ms), took ${elapsedMs.toFixed(1)}ms`,
   );
+});
+
+test("does not advise when only the internal function in a mixed file throws", () => {
+  const result = runHook(
+    writePayload(
+      "/tmp/proj/convex/foo.ts",
+      `import { internalMutation, query } from "./_generated/server";\n` +
+        `export const f = internalMutation({ args: {}, returns: null, handler: async () => {\n` +
+        `  throw new Error("Too short");\n` +
+        `} });\n` +
+        `export const g = query({ args: {}, returns: null, handler: async () => null });\n`,
+    ),
+  );
+  assertAllowedSilent(result);
 });

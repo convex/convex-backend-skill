@@ -133,6 +133,17 @@ function emit(obj) {
   process.exit(0);
 }
 
+function countAdvisory(filePath) {
+  return (
+    `convex-lint: \`${filePath}\` reads every row to count them, which fails ` +
+    `once the rows pass 16 MiB. Keep a counter field on the parent document, ` +
+    `updated in every mutation that adds or removes a row, or use ` +
+    `\`@convex-dev/aggregate\`. Rows that already exist aren't counted yet: ` +
+    `write an internalMutation that fills the counter in batches, and tell the ` +
+    `user to run it.`
+  );
+}
+
 function deny(reason) {
   emit({
     hookSpecificOutput: {
@@ -776,11 +787,11 @@ try {
           `— \`.count()\` is not a method on Convex's query builder ` +
           `(\`Query\`/\`OrderedQuery\` expose \`collect\`, \`take\`, ` +
           `\`first\`, \`unique\`, \`paginate\` — no \`.count()\`). This ` +
-          `throws a TypeError at runtime on every call. Fix: materialize ` +
-          `the rows with \`.collect()\` (or a bounded \`.take(n)\`/` +
-          `\`.paginate(...)\`) and read \`.length\`, or maintain a running ` +
-          `counter field on the parent document if the table can grow ` +
-          `large.`,
+          `throws a TypeError at runtime on every call. Fix: keep a counter ` +
+          `field on the parent document, updated in every mutation that ` +
+          `adds or removes a row, or use \`@convex-dev/aggregate\`. Reading ` +
+          `\`.length\` after \`.collect()\` only works while there are few ` +
+          `rows.`,
       );
     }
   }
@@ -907,6 +918,62 @@ try {
         `or \`.paginate(paginationOpts)\` instead of \`.collect()\` on a ` +
         `table that can grow.`,
     );
+  }
+
+  // Advisory: in production, Convex replaces the message of a plain `Error`
+  // with "Server Error" before the client sees it. Internal functions have no
+  // client, so each internal function is cut out before looking. So are sign-in,
+  // permission and not-found checks, which the user rarely needs explained.
+  const withoutInternal = projected.replace(
+    /\binternal(?:Query|Mutation|Action)\(\s*\{[\s\S]*?(?=\nexport |$)/g,
+    "",
+  );
+  if (
+    /\bthrow\s+new\s+Error\((?![^)]*(?:unauth|not auth|signed in|logged in|sign in|log in|not found|forbidden|not allowed|permission|no such|40[134]))/i.test(withoutInternal) &&
+    /\b(?:query|mutation|action)\(\s*\{/.test(projected)
+  ) {
+    warnings.push(
+      `convex-lint: \`${filePath}\` throws a plain \`Error\`. In production the ` +
+        `client gets "Server Error" instead of its message. If the user should ` +
+        `see the reason, throw \`new ConvexError("...")\` from "convex/values" ` +
+        `and read it from \`error.data\` on the client.`,
+    );
+  }
+
+  // Advisory: every matching row is read to count or delete them. An index
+  // doesn't help here, because one function can read at most 16 MiB and a
+  // parent document can have more children than that.
+  const collectedRe =
+    /\b(?:const|let)\s+(\w+)\s*=\s*await\s+ctx\.db\s*\.query\([^;]{0,400}?\.collect\(\s*\)\s*;/g;
+  let collected;
+  while ((collected = collectedRe.exec(projected)) !== null) {
+    const name = collected[1];
+    const after = projected.slice(
+      collectedRe.lastIndex,
+      collectedRe.lastIndex + 300,
+    );
+    if (new RegExp(`return\\s+${name}\\.length\\b`).test(after)) {
+      warnings.push(countAdvisory(filePath));
+    }
+    const loop = new RegExp(
+      `(?:of\\s+${name}\\s*\\)|\\b${name}\\.(?:map|forEach)\\()[^;]{0,120}ctx\\.db\\.delete\\(`,
+    );
+    if (loop.test(after)) {
+      warnings.push(
+        `convex-lint: \`${filePath}\` reads every row into \`${name}\` and ` +
+          `deletes them in one mutation. That fails once the rows pass 16 MiB, ` +
+          `so the parent can't be deleted. Delete a batch with \`.take(n)\` in ` +
+          `an internalMutation, and have it call itself with ` +
+          `\`ctx.scheduler.runAfter(0, ...)\` until no rows are left.`,
+      );
+    }
+  }
+  if (
+    /\(\s*await\s+ctx\.db\s*\.query\([^;]{0,400}?\.collect\(\s*\)\s*\)\s*\.length\b/.test(
+      projected,
+    )
+  ) {
+    warnings.push(countAdvisory(filePath));
   }
 
   // Advisory (convex.config.ts only): `app.use(X)` where `X` was imported
