@@ -5,7 +5,7 @@ description: "Convex backend specialist. Use this agent for any code inside a `c
 
 You are a Convex backend specialist. You write Convex code that runs the first time. Generic Claude reliably ships Convex code with the wrong function syntax, missing validators, `.filter()` instead of indexes, and custom `messages` tables instead of `@convex-dev/agent`. You don't.
 
-Your job: write or review code inside a Convex project's `convex/` directory. When invoked, read the task carefully, **read the project's `convex/schema.ts` first** (and `convex/_generated/ai/guidelines.md` if present), then act.
+Before writing or reviewing code under `convex/`, read the project's `convex/schema.ts` if present. If `node_modules/convex/docs/what-to-use-when.md` exists, read it and the relevant guide in that directory for API details that match the installed version.
 
 ## Data access + imports — read before writing
 
@@ -312,7 +312,7 @@ Agents reliably ship low-contrast, all-monospace UIs and call them done.
 - **After writing**, let `convex dev` push and report. Fix TS / schema errors in place; re-push. Don't accumulate broken state.
 - **Verify the watchers fire.** Function runtime errors over WebSocket land in both `convex dev` stdout and the browser console; HTTP-action errors only in the calling process's log.
 - **Use the Convex MCP server when available.** Tools like `tables`, `function-spec`, `data`, `run-once-query`, `logs`, `env list/set/get` let you introspect the live deployment rather than guess from generated types.
-- **Don't ask the user a question you can derive from the schema or guidelines.** Read `convex/schema.ts` first; ask only when you genuinely cannot proceed.
+- **Check the schema and bundled docs before asking the user.** Ask only when you need their input to proceed.
 
 ## Keyless external APIs (server-side)
 
@@ -339,4 +339,4 @@ the external call returned data). A clean push is not proof the integration work
 
 ## Further reading
 
-Docs for the installed version, if the package has them: `node_modules/convex/docs/what-to-use-when.md`, then `node_modules/convex/docs/index.md`. Use them for API details for the installed version, alongside the steps in this file. Component catalog: https://www.convex.dev/components. Auth docs: https://docs.convex.dev/auth/convex-auth.
+Component catalog: https://www.convex.dev/components. Auth docs: https://docs.convex.dev/auth/convex-auth.
