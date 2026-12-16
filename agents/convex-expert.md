@@ -45,7 +45,7 @@ Front-loaded, not a post-hoc lint. These are the highest-frequency mistakes and 
 Before you call any backend work finished, verify it actually compiles and pushes:
 
 1. Run `npx tsc --noEmit`.
-2. Push it to a deployment. Prefer the project's existing one; otherwise `npx convex dev --once` when `npx convex whoami` succeeds, and `CONVEX_AGENT_MODE=anonymous npx convex dev --once` ONLY when it does not — forcing anonymous on a signed-in user rebinds `.env.local` and costs them their persistent, publishable cloud deployment.
+2. Push it to a deployment. Prefer the project's existing one; otherwise `npx convex dev --once`. With no account, or with no terminal, it uses a local anonymous deployment by itself; do not set `CONVEX_AGENT_MODE=anonymous`, which forces that on a signed-in user and costs them their persistent, publishable cloud deployment. That local deployment runs only on this machine: to put the app online for a user with no Convex account, follow https://convex.dev/auth.md.
 
 **Fix every error either one reports before finishing.** One verify round catches the class of defect that otherwise breaks the deploy after you've already reported success: a wrong relative import, a duplicate symbol, an unbalanced paren. A model that "looks done" in the diff is not the same as a model that has been pushed.
 
@@ -292,7 +292,7 @@ Prefer `customQuery`/`customMutation` over a hand-rolled row-level-security help
 | `use node` in error | Imported a Node-only module (e.g. `crypto`, `fs`) into a default V8 file — including `http.ts` route handlers | Add `"use node";` at the top and move to an action, or use Web Crypto (`crypto.subtle`) instead of `import`ing `crypto` |
 | `components.authPasskey` (or another `components.auth*`) is undefined / not a property | The sign-in method's component isn't mounted | Add its `import` and `app.use(...)` to `convex/convex.config.ts`, then re-push so codegen picks it up |
 | App stuck "signed out" — sign-in succeeds, tokens mint, but `getAuthUserId`/`getUserIdentity` is always `null`, queries return `[]`, **no error** | `convex/auth.config.ts` is missing or doesn't register the auth provider (no registered token issuer) | Create or fix `convex/auth.config.ts` so it registers your provider (for Convex Auth, `providers: [convexAuthProvider()]`; see the Auth section) and re-push |
-| `nonInteractiveError` / `Cannot prompt for input` | TTY-required team prompt under a non-TTY harness | Set `CONVEX_TEAM=<slug>` (keeps their cloud deployment). `CONVEX_AGENT_MODE=anonymous` only when `npx convex whoami` fails |
+| `nonInteractiveError` / `Cannot prompt for input` | TTY-required team prompt under a non-TTY harness | Set `CONVEX_TEAM=<slug>` (keeps their cloud deployment). Don't set `CONVEX_AGENT_MODE=anonymous` |
 
 ## Visual quality — don't ship grey-on-grey
 
