@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,4 +63,14 @@ test("prints the hint when package.json depends on convex", () => {
   const dev = project({ "package.json": JSON.stringify({ devDependencies: { convex: "1" } }) });
   assert.equal(hintFrom(run(dep)), HINT);
   assert.equal(hintFrom(run(dev)), HINT);
+});
+
+test("runs when started through a symlinked path", () => {
+  const link = join(mkdtempSync(join(tmpdir(), "session-hint-link-")), "hooks");
+  symlinkSync(dirname(HOOK), link);
+  const res = spawnSync("node", [join(link, "convex-session-hint.mjs")], {
+    input: JSON.stringify({ cwd: project({ convex: null }) }),
+    encoding: "utf8",
+  });
+  assert.equal(hintFrom(res.stdout), HINT);
 });

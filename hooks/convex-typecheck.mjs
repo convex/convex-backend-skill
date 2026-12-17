@@ -41,10 +41,11 @@ import { spawnSync } from "node:child_process";
 import {
   existsSync as realExistsSync,
   readFileSync as realReadFileSync,
+  realpathSync,
   statSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 const OVERALL_BUDGET_MS = 90_000;
 const GIT_TIMEOUT_MS = 10_000;
@@ -318,7 +319,8 @@ export function main(payload, overrides = {}) {
 // --- CLI entrypoint (what Claude Code invokes on Stop) -----------------------
 const invokedDirectly =
   process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+  realExistsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 
 if (invokedDirectly) {
   let payload = {};

@@ -316,7 +316,7 @@ try {
     emit(null);
   }
 
-  const toolName = payload.tool_name ?? "";
+  const toolName = (payload.tool_name ?? "").toLowerCase();
   const toolInput = payload.tool_input ?? {};
   const filePath = toolInput.file_path ?? "";
   const cwd = payload.cwd ?? process.cwd();
@@ -336,9 +336,9 @@ try {
 
   // --- Compute the projected file content -------------------------------
   let projected = null;
-  if (toolName === "Write") {
+  if (toolName === "write") {
     projected = typeof toolInput.content === "string" ? toolInput.content : null;
-  } else if (toolName === "Edit" || toolName === "MultiEdit") {
+  } else if (toolName === "edit" || toolName === "multiedit") {
     let current;
     try {
       current = readFileSync(resolve(cwd, filePath), "utf8");
@@ -347,7 +347,7 @@ try {
       emit(null);
     }
     const edits =
-      toolName === "MultiEdit"
+      toolName === "multiedit"
         ? toolInput.edits
         : [
             {

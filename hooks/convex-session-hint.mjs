@@ -13,9 +13,9 @@
 // package.json's dependencies. In any other project it prints nothing. It
 // makes no network requests and writes no files.
 
-import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export const HINT =
   "This project uses Convex. Before you write or edit any file under convex/, " +
@@ -50,7 +50,8 @@ export function main(payload, fs) {
 
 const invokedDirectly =
   process.argv[1] &&
-  import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+  existsSync(process.argv[1]) &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
 
 if (invokedDirectly) {
   let payload = {};

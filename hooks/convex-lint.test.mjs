@@ -9,7 +9,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1411,4 +1417,46 @@ test("does not advise when only the internal function in a mixed file throws", (
     ),
   );
   assertAllowedSilent(result);
+});
+
+test("denies lowercase tool names, which Devin sends", () => {
+  const dir = mkdtempSync(join(tmpdir(), "convex-lint-devin-"));
+  mkdirSync(join(dir, "convex"));
+  const file = join(dir, "convex", "a.ts");
+  const bad = "export const a = query(async (ctx) => 1);\n";
+  const payload = writePayload(file, bad);
+  assertDenied(runHook({ ...payload, tool_name: "write" }), "positional");
+  writeFileSync(file, "// todo\n");
+  assertDenied(
+    runHook({
+      ...payload,
+      tool_name: "edit",
+      tool_input: { file_path: file, old_string: "// todo\n", new_string: bad },
+    }),
+    "positional",
+  );
+  rmSync(dir, { recursive: true });
+});
+
+test("hooks.json for Devin runs the same scripts as hooks/hooks.json, without args", () => {
+  const read = (path) =>
+    JSON.parse(readFileSync(join(dirname(HOOK), path), "utf8")).hooks;
+  const scripts = (hooks, text) =>
+    Object.entries(hooks).map(([event, groups]) => [
+      event,
+      groups.map((group) =>
+        group.hooks.map((hook) => [
+          text(hook).match(/convex-[\w-]+\.mjs/)[0],
+          hook.timeout,
+        ]),
+      ),
+    ]);
+  const devin = read("../hooks.json");
+  assert.deepEqual(
+    scripts(devin, (h) => h.command),
+    scripts(read("hooks.json"), (h) => h.args[0]),
+  );
+  for (const group of Object.values(devin).flat()) {
+    for (const hook of group.hooks) assert.equal(hook.args, undefined);
+  }
 });
