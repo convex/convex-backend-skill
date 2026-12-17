@@ -657,8 +657,8 @@ These are the "AI slop" of Convex backend architecture — patterns that look pr
 
 A correct backend behind an ugly UI still feels broken. When the same model is writing both:
 
-- **Use a design system (shadcn/Radix is the default in `nextjs-shadcn` / `nextjs-convexauth-shadcn` templates).** Import `<Button>`, `<Card>`, `<Input>`, `<Textarea>`, `<Label>`. Don't write `<button className="bg-zinc-…">` — agent-default zinc + low-opacity accents render as grey-on-grey at normal zoom.
-- **If you scaffolded onto a non-Convex template, run `npx shadcn@latest init` first** and add the primitives. The template-default `globals.css` often lacks `@tailwind base/components/utilities` and the `:root` HSL theme tokens — `bg-primary` resolves to nothing.
+- **Use a design system.** With shadcn/ui (a `components.json` file), import `<Button>`, `<Card>`, `<Input>`, `<Textarea>`, `<Label>`. Add any that are missing with `npx shadcn@latest add -y button card`. Don't write `<button className="bg-zinc-…">` — agent-default zinc + low-opacity accents render as grey-on-grey at normal zoom.
+- **If a React app has no design system, run `npx shadcn@latest init -y -d` first** and add the primitives. The Convex templates don't include any. On other templates, the default `globals.css` often lacks `@tailwind base/components/utilities` and the `:root` HSL theme tokens — `bg-primary` resolves to nothing.
 - **Saturated accents over dark backgrounds.** ≥30% opacity for tinted backgrounds, solid colors for primary actions.
 - **≥4:1 contrast on edges, lines, dividers.** Especially in canvas-heavy UIs (React Flow, Cytoscape, Mermaid) where dim edges become invisible.
 - **Override library dark-theme defaults.** React Flow / Cytoscape / Mermaid all need explicit CSS overrides for dark themes.

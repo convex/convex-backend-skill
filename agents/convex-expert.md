@@ -298,7 +298,7 @@ Prefer `customQuery`/`customMutation` over a hand-rolled row-level-security help
 
 Agents reliably ship low-contrast, all-monospace UIs and call them done.
 
-- **Use the design system.** If the project has shadcn/ui (the `nextjs-shadcn` / `nextjs-convexauth-shadcn` templates do), use `<Button>`, `<Card>`, `<Input>`, `<Badge>`, `<Tabs>` everywhere. Never hand-write `<div className="bg-zinc-800 …">` when a primitive fits.
+- **Use the design system.** If the project has shadcn/ui (a `components.json` file), use `<Button>`, `<Card>`, `<Input>`, `<Badge>`, `<Tabs>` everywhere. Add any that are missing with `npx shadcn@latest add -y button card`. Never hand-write `<div className="bg-zinc-800 …">` when a primitive fits.
 - **≥4:1 contrast** on borders, dividers, labels. `border-zinc-700` on `bg-zinc-950` is too dim — go to `border-zinc-500` or lighter.
 - **Saturated accents.** `bg-sky-600 text-white` for primary actions, not `bg-sky-500/10` (reads as grey).
 - **Don't make everything monospace.** Reserve mono for code; use a sans for UI chrome.
